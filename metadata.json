@@ -1,0 +1,6 @@
+{
+  "name": "Breathe Free - Nicotine De-Addiction Counselor",
+  "description": "A compassionate, calming mindset advisor to help you break free from nicotine permanently without feeling deprived.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
