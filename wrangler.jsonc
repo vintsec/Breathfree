@@ -6,7 +6,10 @@
   "keep_vars": true,
   "vars": {
     "CF_ACCOUNT_ID": "cdf1d0e3ed63cc0c00ed83f14f1110be",
-    "CF_GATEWAY_ID": "master-gateway"
+    "CF_GATEWAY_ID": "master-gateway",
+    "FIREBASE_PROJECT_ID": "athletic-shade-bg33w",
+    "FIREBASE_DATABASE_ID": "ai-studio-breathefreenicot-8a3a5178-1b84-4bee-aa9f-a7bcf67f4e4c",
+    "FIREBASE_API_KEY": "AIzaSyAncKHkvImAWtyUdu3UiIIKY1CErXuTm5I"
   },
   "observability": {
     "enabled": true

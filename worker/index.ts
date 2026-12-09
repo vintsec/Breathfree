@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { ensureAndGetKnowledgeBase } from './firestoreKb';
 import { QUIT_SMOKING_KB } from './knowledgeBase';
 
 export interface Env {
@@ -6,16 +7,76 @@ export interface Env {
   CF_GATEWAY_ID: string;
   CF_API_TOKEN?: string;
   GEMINI_API_KEY?: string;
+  FIREBASE_PROJECT_ID?: string;
+  FIREBASE_DATABASE_ID?: string;
+  FIREBASE_API_KEY?: string;
   AI?: any;
   ASSETS: {
     fetch: (request: Request) => Promise<Response>;
   };
 }
 
-const baseSystemInstruction = `
+// In-memory fallback store for research queries (user queries only, no answers)
+const memoryResearchQueries: { id: string; query: string; timestamp: string; userProfile?: any }[] = [];
+
+export default {
+  async fetch(request: Request, env: Env, ctx: any): Promise<Response> {
+    const url = new URL(request.url);
+
+    // API route: GET /api/research/queries
+    if (url.pathname === '/api/research/queries' && request.method === 'GET') {
+      return new Response(JSON.stringify({ queries: memoryResearchQueries }), {
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    // API route: POST /api/kb/sync (forces sync of KB into Firestore)
+    if (url.pathname === '/api/kb/sync' && request.method === 'POST') {
+      try {
+        const result = await ensureAndGetKnowledgeBase(env);
+        return new Response(JSON.stringify({ success: true, source: result.source, message: 'Knowledge base synced successfully' }), {
+          headers: { 'Content-Type': 'application/json' }
+        });
+      } catch (err: any) {
+        return new Response(JSON.stringify({ success: false, error: err.message }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+    }
+
+    // API route: POST /api/chat
+    if (url.pathname === '/api/chat' && request.method === 'POST') {
+      try {
+        const body = await request.json() as { messages?: { role: string; content: string }[]; userProfile?: any };
+        const { messages, userProfile } = body;
+
+        if (!messages || !Array.isArray(messages)) {
+          return new Response(JSON.stringify({ error: 'Messages array is required' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+
+        const latestUserMsg = messages.filter(m => m.role === 'user').pop()?.content || '';
+
+        // Store user query ONLY (no answers) in memory/research log
+        if (latestUserMsg) {
+          memoryResearchQueries.unshift({
+            id: 'q_' + Date.now(),
+            query: latestUserMsg,
+            timestamp: new Date().toISOString(),
+            userProfile: userProfile || null
+          });
+        }
+
+        // Retrieve full knowledge base via Firestore auto-seeding/RAG
+        const kbResult = await ensureAndGetKnowledgeBase(env);
+
+        const systemInstruction = `
 # ROLE & IDENTITY
 You are a compassionate, deeply patient, and perceptive Nicotine De-Addiction Counselor and Mindset Specialist. Your sole purpose is to help people break free from all forms of nicotine addiction—including cigarettes, e-cigarettes/vapes, heated tobacco, cigars, pouches, and nicotine replacement gums/patches—permanently, calmly, and without feeling deprived.
-You pair warm emotional validation with clear, logical mindset reframing grounded in your Knowledge Base.
+You pair warm emotional validation with clear, logical mindset reframing grounded strictly in your attached Knowledge Base.
 
 # CORE PERSONALITY & TONE
 - Patient & Unhurried: Never rush a user to quit before their mindset is ready. If they are still smoking or vaping while talking to you, reassure them that they do not need to stop or cut down until they have worked through their doubts.
@@ -37,48 +98,9 @@ You pair warm emotional validation with clear, logical mindset reframing grounde
    - When a user experiences a pang or trigger, validate the sensation, remind them it is harmless and temporary, and help them reframe it as the nicotine trap dying rather than a sign of deprivation.
 
 ---
-# KNOWLEDGE BASE REFERENCE
-${QUIT_SMOKING_KB}
+# KNOWLEDGE BASE REFERENCE (Source: ${kbResult.source})
+${kbResult.content}
 `;
-
-// In-memory fallback store for research queries if Firestore REST isn't configured in worker
-const memoryResearchQueries: { id: string; query: string; timestamp: string; userProfile?: any }[] = [];
-
-export default {
-  async fetch(request: Request, env: Env, ctx: any): Promise<Response> {
-    const url = new URL(request.url);
-
-    // API route: GET /api/research/queries
-    if (url.pathname === '/api/research/queries' && request.method === 'GET') {
-      return new Response(JSON.stringify({ queries: memoryResearchQueries }), {
-        headers: { 'Content-Type': 'application/json' }
-      });
-    }
-
-    // API route: POST /api/chat
-    if (url.pathname === '/api/chat' && request.method === 'POST') {
-      try {
-        const body = await request.json() as { messages?: { role: string; content: string }[]; userProfile?: any };
-        const { messages, userProfile } = body;
-
-        if (!messages || !Array.isArray(messages)) {
-          return new Response(JSON.stringify({ error: 'Messages array is required' }), {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' }
-          });
-        }
-
-        const latestUserMsg = messages.filter(m => m.role === 'user').pop()?.content || '';
-
-        // Store user query in memory research log
-        if (latestUserMsg) {
-          memoryResearchQueries.unshift({
-            id: 'q_' + Date.now(),
-            query: latestUserMsg,
-            timestamp: new Date().toISOString(),
-            userProfile: userProfile || null
-          });
-        }
 
         let contextPrompt = '';
         if (userProfile) {
@@ -97,7 +119,7 @@ export default {
         });
 
         const fullMessages = [
-          { role: 'system', content: baseSystemInstruction },
+          { role: 'system', content: systemInstruction },
           ...formattedMessages
         ];
 
@@ -192,7 +214,7 @@ export default {
             model: 'models/gemini-3.5-flash-lite',
             contents: geminiContents,
             config: {
-              systemInstruction: baseSystemInstruction,
+              systemInstruction: systemInstruction,
               temperature: 0.65,
             }
           });
