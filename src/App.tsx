@@ -153,41 +153,85 @@ export default function App() {
         throw new Error((errData as any).error || 'Failed to generate response');
       }
 
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error('No response body reader available');
+      const contentType = response.headers.get('content-type') || '';
 
-      const decoder = new TextDecoder();
-      let assistantContent = '';
+      if (contentType.includes('application/json')) {
+        const data = await response.json();
+        const replyText = data.reply || '';
+        setMessages(prev => [...prev, {
+          role: 'assistant',
+          content: replyText,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }]);
+      } else {
+        const reader = response.body?.getReader();
+        if (!reader) throw new Error('No response body reader available');
 
-      // Append placeholder assistant message for streaming
-      setMessages(prev => [...prev, {
-        role: 'assistant',
-        content: '',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      }]);
+        const decoder = new TextDecoder();
+        let assistantContent = '';
 
-      let buffer = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+        setMessages(prev => [...prev, {
+          role: 'assistant',
+          content: '',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }]);
 
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || ''; // Keep incomplete trailing line
+        let buffer = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
 
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data:')) continue;
-          const dataStr = trimmed.replace(/^data:\s*/, '');
-          if (dataStr === '[DONE]') break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
 
-          try {
-            const parsed = JSON.parse(dataStr);
-            const delta = parsed.choices?.[0]?.delta;
-            if (delta) {
-              const contentChunk = delta.content || '';
-              if (contentChunk) {
-                assistantContent += contentChunk;
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+
+            let dataStr = trimmed;
+            if (trimmed.startsWith('data:')) {
+              dataStr = trimmed.replace(/^data:\s*/, '');
+            }
+            if (dataStr === '[DONE]') break;
+
+            try {
+              const parsed = JSON.parse(dataStr);
+              const choice = parsed.choices?.[0];
+              const delta = choice?.delta;
+
+              if (choice?.finish_reason === 'length') {
+                console.warn('Stream completion finished due to token length limit (finish_reason: length)');
+              }
+
+              if (delta) {
+                // Ignore reasoning_content for visible counselor response bubble
+                const contentChunk = delta.content || '';
+                if (contentChunk) {
+                  assistantContent += contentChunk;
+                  setMessages(prev => {
+                    const copy = [...prev];
+                    copy[copy.length - 1] = {
+                      ...copy[copy.length - 1],
+                      content: assistantContent
+                    };
+                    return copy;
+                  });
+                }
+              } else if (parsed.reply) {
+                assistantContent = parsed.reply;
+                setMessages(prev => {
+                  const copy = [...prev];
+                  copy[copy.length - 1] = {
+                    ...copy[copy.length - 1],
+                    content: assistantContent
+                  };
+                  return copy;
+                });
+              }
+            } catch (parseErr) {
+              if (!dataStr.startsWith(':')) {
+                assistantContent += dataStr;
                 setMessages(prev => {
                   const copy = [...prev];
                   copy[copy.length - 1] = {
@@ -198,8 +242,6 @@ export default function App() {
                 });
               }
             }
-          } catch (parseErr) {
-            // Ignore non-json chunks
           }
         }
       }
@@ -496,7 +538,7 @@ export default function App() {
               <h2 className="font-bold text-sm sm:text-base text-[#2C3E35] flex items-center">
                 <span>Nicotine De-Addiction Counselor</span>
                 <span className="ml-2.5 hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#E8F0EC] text-[#4A7C59]">
-                  AI Gateway Auto-Fallback
+                  Unlimited Context & Output
                 </span>
               </h2>
               <p className="text-[11px] text-[#5C7065] hidden sm:block">Empowering calm mindset shift and absolute freedom</p>

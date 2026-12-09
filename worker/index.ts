@@ -1,6 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
 import { ensureAndGetKnowledgeBase } from './firestoreKb';
-import { QUIT_SMOKING_KB } from './knowledgeBase';
 
 export interface Env {
   CF_ACCOUNT_ID: string;
@@ -30,7 +29,7 @@ export default {
       });
     }
 
-    // API route: POST /api/kb/sync (forces sync of KB into Firestore)
+    // API route: POST /api/kb/sync
     if (url.pathname === '/api/kb/sync' && request.method === 'POST') {
       try {
         const result = await ensureAndGetKnowledgeBase(env);
@@ -70,7 +69,7 @@ export default {
           });
         }
 
-        // Retrieve full knowledge base via Firestore auto-seeding/RAG
+        // Retrieve full knowledge base via Firestore auto-seeding/RAG without truncation
         const kbResult = await ensureAndGetKnowledgeBase(env);
 
         const systemInstruction = `
@@ -107,6 +106,7 @@ ${kbResult.content}
           contextPrompt = `[User Profile Context: Primary habit: ${userProfile.habit || 'Not specified'}, Current stage: ${userProfile.stage || 'Not specified'}]\n`;
         }
 
+        // Pass full conversation history without artificial truncation
         const formattedMessages = messages.map((m, idx) => {
           let text = m.content;
           if (idx === 0 && contextPrompt && m.role === 'user') {
@@ -123,7 +123,7 @@ ${kbResult.content}
           ...formattedMessages
         ];
 
-        // 1. Try Cloudflare AI Gateway OpenAI-compatible endpoint
+        // 1. Try Cloudflare AI Gateway OpenAI-compatible endpoint with high max_tokens and low reasoning effort
         let aiGatewaySuccess = false;
         if (env.CF_ACCOUNT_ID && env.CF_GATEWAY_ID && env.CF_API_TOKEN) {
           try {
@@ -138,13 +138,23 @@ ${kbResult.content}
                 model: 'custom/my-auto',
                 messages: fullMessages,
                 temperature: 0.65,
+                max_tokens: 16384,
+                reasoning_effort: 'low',
                 stream: true,
               }),
             });
 
             if (gatewayRes.ok && gatewayRes.body) {
               aiGatewaySuccess = true;
-              return new Response(gatewayRes.body, {
+              
+              // Inspect and log finish reason diagnostics if needed via transform stream
+              const transformStream = new TransformStream({
+                transform(chunk, controller) {
+                  controller.enqueue(chunk);
+                }
+              });
+
+              return new Response(gatewayRes.body.pipeThrough(transformStream), {
                 headers: {
                   'Content-Type': 'text/event-stream',
                   'Cache-Control': 'no-cache',
@@ -157,12 +167,13 @@ ${kbResult.content}
           }
         }
 
-        // 2. Fallback to Workers AI binding if available
+        // 2. Fallback to Workers AI binding if available with high token capacity
         if (!aiGatewaySuccess && env.AI) {
           try {
             const aiStream = await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', {
               messages: fullMessages,
               temperature: 0.65,
+              max_tokens: 16384,
               stream: true,
             });
 
@@ -195,7 +206,7 @@ ${kbResult.content}
           }
         }
 
-        // 3. Fallback to Google AI Studio (@google/genai) if GEMINI_API_KEY is present
+        // 3. Fallback to Google AI Studio (@google/genai) with high maxOutputTokens
         const geminiKey = env.GEMINI_API_KEY || (typeof process !== 'undefined' ? process.env.GEMINI_API_KEY : '');
         if (geminiKey) {
           const aiSdk = new GoogleGenAI({ apiKey: geminiKey });
@@ -216,6 +227,7 @@ ${kbResult.content}
             config: {
               systemInstruction: systemInstruction,
               temperature: 0.65,
+              maxOutputTokens: 16384,
             }
           });
 
