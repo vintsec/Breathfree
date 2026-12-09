@@ -14,9 +14,6 @@ import {
   UserCheck, 
   Database,
   FileText,
-  CheckCircle2,
-  HelpCircle,
-  Compass,
   ArrowRight
 } from 'lucide-react';
 
@@ -142,7 +139,7 @@ export default function App() {
     setIsLoading(true);
 
     try {
-      const res = await fetch('/api/chat', {
+      const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -151,21 +148,66 @@ export default function App() {
         })
       });
 
-      const data = await res.json();
-      if (res.ok) {
-        const assistantMsg: Message = {
-          role: 'assistant',
-          content: data.reply,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        };
-        setMessages(prev => [...prev, assistantMsg]);
-      } else {
-        throw new Error(data.error || 'Failed to connect');
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error((errData as any).error || 'Failed to generate response');
       }
+
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error('No response body reader available');
+
+      const decoder = new TextDecoder();
+      let assistantContent = '';
+
+      // Append placeholder assistant message for streaming
+      setMessages(prev => [...prev, {
+        role: 'assistant',
+        content: '',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }]);
+
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || ''; // Keep incomplete trailing line
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const dataStr = trimmed.replace(/^data:\s*/, '');
+          if (dataStr === '[DONE]') break;
+
+          try {
+            const parsed = JSON.parse(dataStr);
+            const delta = parsed.choices?.[0]?.delta;
+            if (delta) {
+              const contentChunk = delta.content || '';
+              if (contentChunk) {
+                assistantContent += contentChunk;
+                setMessages(prev => {
+                  const copy = [...prev];
+                  copy[copy.length - 1] = {
+                    ...copy[copy.length - 1],
+                    content: assistantContent
+                  };
+                  return copy;
+                });
+              }
+            }
+          } catch (parseErr) {
+            // Ignore non-json chunks
+          }
+        }
+      }
+
     } catch (err: any) {
       const errorMsg: Message = {
         role: 'assistant',
-        content: "I am feeling a slight connection pause right now. Please take a deep breath and share your thought with me again—I am right here with you.",
+        content: err.message || "I am feeling a slight connection pause right now. Please take a deep breath and share your thought with me again—I am right here with you.",
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       setMessages(prev => [...prev, errorMsg]);
@@ -241,7 +283,7 @@ export default function App() {
             </div>
             <div>
               <h1 className="font-bold text-base text-[#2C3E35] tracking-tight">Breathe Free</h1>
-              <p className="text-[11px] font-medium text-[#5C7065]">Calm Mindset Counselor</p>
+              <p className="text-[11px] font-medium text-[#5C7065]">Cloudflare AI Gateway</p>
             </div>
           </div>
           <button 
@@ -454,7 +496,7 @@ export default function App() {
               <h2 className="font-bold text-sm sm:text-base text-[#2C3E35] flex items-center">
                 <span>Nicotine De-Addiction Counselor</span>
                 <span className="ml-2.5 hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#E8F0EC] text-[#4A7C59]">
-                  Firestore RAG Active
+                  AI Gateway Auto-Fallback
                 </span>
               </h2>
               <p className="text-[11px] text-[#5C7065] hidden sm:block">Empowering calm mindset shift and absolute freedom</p>
@@ -520,7 +562,7 @@ export default function App() {
                   <span className="w-2.5 h-2.5 bg-[#4A7C59] rounded-full animate-bounce"></span>
                   <span className="w-2.5 h-2.5 bg-[#4A7C59] rounded-full animate-bounce [animation-delay:0.2s]"></span>
                   <span className="w-2.5 h-2.5 bg-[#4A7C59] rounded-full animate-bounce [animation-delay:0.4s]"></span>
-                  <span className="ml-2 text-xs font-medium text-[#8CA094]">Advisor is reflecting calmly...</span>
+                  <span className="ml-2 text-xs font-medium text-[#8CA094]">Advisor is streaming response...</span>
                 </div>
               </div>
             )}
@@ -570,7 +612,7 @@ export default function App() {
             </button>
           </div>
           <p className="max-w-3xl mx-auto text-center text-[10px] text-[#8CA094] mt-2 font-medium">
-            User queries are logged in Firestore for research (answers are never stored). Completely confidential.
+            User queries are logged in Firestore / Memory for research (answers are never stored).
           </p>
         </div>
       </main>
@@ -599,7 +641,7 @@ export default function App() {
 
             <div className="flex-1 overflow-y-auto py-4 space-y-3 scrollbar-thin">
               {researchLoading ? (
-                <div className="text-center py-16 text-xs text-[#5C7065] font-medium">Fetching research query logs from Firestore...</div>
+                <div className="text-center py-16 text-xs text-[#5C7065] font-medium">Fetching research query logs...</div>
               ) : researchQueries.length === 0 ? (
                 <div className="text-center py-16 text-xs text-[#5C7065] space-y-3">
                   <FileText className="w-10 h-10 text-[#8CA094] mx-auto opacity-60" />

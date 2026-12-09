@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nicotine-freedom-advisor",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-05",
+  "keep_vars": true,
+  "vars": {
+    "CF_ACCOUNT_ID": "cdf1d0e3ed63cc0c00ed83f14f1110be",
+    "CF_GATEWAY_ID": "master-gateway"
+  },
+  "observability": {
+    "enabled": true
+  },
+  "ai": {
+    "binding": "AI"
+  },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  }
+}
