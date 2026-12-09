@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "nicotine-freedom-advisor",
+  "name": "breathfree",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-05",
   "keep_vars": true,

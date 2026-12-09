@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import kbContentMd from '../public/assets/aistudio/Quit_Smoking_Chatbot_Knowledge_Base_5c735430.md?raw';
+import { QUIT_SMOKING_KB } from './knowledgeBase';
 
 export interface Env {
   CF_ACCOUNT_ID: string;
@@ -38,7 +38,7 @@ You pair warm emotional validation with clear, logical mindset reframing grounde
 
 ---
 # KNOWLEDGE BASE REFERENCE
-${kbContentMd}
+${QUIT_SMOKING_KB}
 `;
 
 // In-memory fallback store for research queries if Firestore REST isn't configured in worker
@@ -144,11 +144,9 @@ export default {
               stream: true,
             });
 
-            // Convert Workers AI SSE stream to OpenAI-compatible SSE stream
             const encoder = new TextEncoder();
             const transformStream = new TransformStream({
               transform(chunk, controller) {
-                // Workers AI text chunk or object
                 const text = typeof chunk === 'string' ? chunk : (chunk.response || JSON.stringify(chunk));
                 const ssePayload = JSON.stringify({
                   choices: [{ delta: { content: text } }]
@@ -160,7 +158,6 @@ export default {
               }
             });
 
-            // If aiStream is a ReadableStream
             if (aiStream instanceof ReadableStream) {
               const piped = aiStream.pipeThrough(new TextDecoderStream()).pipeThrough(transformStream);
               return new Response(piped, {
