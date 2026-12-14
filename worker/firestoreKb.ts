@@ -7,11 +7,17 @@ interface KbCache {
 
 let cachedKb: KbCache | null = null;
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+let quotaExhausted = false;
 
 export async function ensureAndGetKnowledgeBase(env: any): Promise<{ content: string; source: string }> {
   const now = Date.now();
   if (cachedKb && (now - cachedKb.timestamp < CACHE_TTL_MS)) {
     return { content: cachedKb.content, source: 'memory-cache' };
+  }
+
+  // If quota was previously exhausted, skip remote Firestore calls to prevent spamming quota limits
+  if (quotaExhausted) {
+    return { content: QUIT_SMOKING_KB, source: 'bundled-fallback-quota-exhausted' };
   }
 
   const projectId = env.FIREBASE_PROJECT_ID || 'athletic-shade-bg33w';
@@ -24,6 +30,12 @@ export async function ensureAndGetKnowledgeBase(env: any): Promise<{ content: st
     // 1. Try reading from Firestore REST API
     const res = await fetch(docUrl, { method: 'GET' });
     
+    if (res.status === 429) {
+      quotaExhausted = true;
+      console.warn('Firestore quota exceeded (429). Falling back to bundled knowledge base.');
+      return { content: QUIT_SMOKING_KB, source: 'bundled-fallback-quota-exhausted' };
+    }
+
     if (res.ok) {
       const data = await res.json() as any;
       const storedContent = data?.fields?.content?.stringValue;
@@ -33,8 +45,8 @@ export async function ensureAndGetKnowledgeBase(env: any): Promise<{ content: st
       }
     }
 
-    // 2. If not found (404) or empty, automatically seed it
-    if (res.status === 404 || !res.ok) {
+    // 2. If not found (404) or empty, automatically seed it (only if not quota exhausted)
+    if ((res.status === 404 || !res.ok) && !quotaExhausted) {
       const seedBody = {
         fields: {
           title: { stringValue: 'Quit-Smoking Method — Complete Chatbot Knowledge Base' },
@@ -52,13 +64,22 @@ export async function ensureAndGetKnowledgeBase(env: any): Promise<{ content: st
         body: JSON.stringify(seedBody)
       });
 
+      if (patchRes.status === 429) {
+        quotaExhausted = true;
+        console.warn('Firestore write quota exceeded (429) during seeding. Falling back to bundled knowledge base.');
+        return { content: QUIT_SMOKING_KB, source: 'bundled-fallback-quota-exhausted' };
+      }
+
       if (patchRes.ok) {
         cachedKb = { content: QUIT_SMOKING_KB, timestamp: now };
         return { content: QUIT_SMOKING_KB, source: 'firestore-seeded' };
       }
     }
-  } catch (err) {
-    console.warn('Firestore KB sync error, using bundled fallback:', err);
+  } catch (err: any) {
+    if (err?.message?.includes('429') || err?.message?.includes('RESOURCE_EXHAUSTED')) {
+      quotaExhausted = true;
+    }
+    console.warn('Firestore KB sync error, using bundled fallback:', err?.message || err);
   }
 
   // Fallback to bundled constant

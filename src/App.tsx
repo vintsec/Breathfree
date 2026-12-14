@@ -14,7 +14,8 @@ import {
   UserCheck, 
   Database,
   FileText,
-  ArrowRight
+  ArrowRight,
+  Compass
 } from 'lucide-react';
 
 interface Message {
@@ -55,6 +56,7 @@ export default function App() {
   
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showResearchModal, setShowResearchModal] = useState(false);
+  const [showHowItWorksModal, setShowHowItWorksModal] = useState(false);
   const [researchQueries, setResearchQueries] = useState<ResearchQueryItem[]>([]);
   const [researchLoading, setResearchLoading] = useState(false);
 
@@ -330,10 +332,7 @@ export default function App() {
             <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-[#4A7C59] flex items-center justify-center text-white shadow-md shadow-[#4A7C59]/20">
               <Wind className="w-5 h-5 sm:w-6 sm:h-6 animate-pulse" />
             </div>
-            <div>
-              <h1 className="font-bold text-sm sm:text-base text-[#2C3E35] tracking-tight">Breathe Free</h1>
-              <p className="text-[10px] sm:text-[11px] font-medium text-[#5C7065]">Cloudflare AI Gateway</p>
-            </div>
+            <h1 className="font-bold text-sm sm:text-base text-[#2C3E35] tracking-tight">Breathe Free</h1>
           </div>
           <button 
             onClick={() => setSidebarOpen(false)}
@@ -509,6 +508,13 @@ export default function App() {
         {/* Footer Sidebar */}
         <div className="p-3 sm:p-4 border-t border-[#E8F0EC] bg-[#F9F8F6] space-y-2 text-xs shrink-0">
           <button
+            onClick={() => setShowHowItWorksModal(true)}
+            className="w-full flex items-center justify-center space-x-2 py-2.5 bg-[#4A7C59]/10 hover:bg-[#4A7C59]/20 text-[#4A7C59] font-semibold rounded-xl border border-[#4A7C59]/30 transition-all shadow-2xs"
+          >
+            <Compass className="w-4 h-4" />
+            <span>How It Works</span>
+          </button>
+          <button
             onClick={fetchResearchQueries}
             className="w-full flex items-center justify-center space-x-2 py-2.5 bg-white hover:bg-[#E8F0EC]/70 text-[#4A7C59] font-semibold rounded-xl border border-[#D5E2DA] transition-all shadow-2xs"
           >
@@ -665,6 +671,74 @@ export default function App() {
           </p>
         </div>
       </main>
+
+      {/* HOW IT WORKS MODAL */}
+      {showHowItWorksModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-fadeIn">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[85vh] flex flex-col p-5 sm:p-8 shadow-2xl border border-[#E2E8E4]">
+            <div className="flex items-center justify-between pb-4 border-b border-[#E8F0EC] shrink-0">
+              <div className="flex items-center space-x-3 min-w-0">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 bg-[#E8F0EC] text-[#4A7C59] rounded-2xl flex items-center justify-center shrink-0">
+                  <Compass className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold text-[#2C3E35] truncate">How Breathe Free Works</h3>
+                  <p className="text-[11px] sm:text-xs text-[#5C7065] truncate">Your calm guide to permanent nicotine freedom.</p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setShowHowItWorksModal(false)}
+                className="p-2 text-[#5C7065] hover:text-[#2C3E35] rounded-xl hover:bg-[#F4F7F5] transition-colors shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto py-4 space-y-3.5 scrollbar-thin text-xs">
+              <div className="p-3.5 bg-[#F9F8F6] rounded-2xl border border-[#E2E8E4] space-y-1">
+                <div className="flex items-center space-x-2 font-bold text-[#2C3E35]">
+                  <span className="w-6 h-6 rounded-full bg-[#4A7C59] text-white flex items-center justify-center text-[11px]">1</span>
+                  <span>Set Your Profile</span>
+                </div>
+                <p className="text-[#5C7065] pl-8">Tailors guidance to your nicotine habit and current stage.</p>
+              </div>
+
+              <div className="p-3.5 bg-[#F9F8F6] rounded-2xl border border-[#E2E8E4] space-y-1">
+                <div className="flex items-center space-x-2 font-bold text-[#2C3E35]">
+                  <span className="w-6 h-6 rounded-full bg-[#4A7C59] text-white flex items-center justify-center text-[11px]">2</span>
+                  <span>Shift Your Mindset</span>
+                </div>
+                <p className="text-[#5C7065] pl-8">Uses logic to dismantle the physical &quot;Little Monster&quot; and mental &quot;Big Monster&quot; illusions without willpower.</p>
+              </div>
+
+              <div className="p-3.5 bg-[#F9F8F6] rounded-2xl border border-[#E2E8E4] space-y-1">
+                <div className="flex items-center space-x-2 font-bold text-[#2C3E35]">
+                  <span className="w-6 h-6 rounded-full bg-[#4A7C59] text-white flex items-center justify-center text-[11px]">3</span>
+                  <span>Track Your Freedom</span>
+                </div>
+                <p className="text-[#5C7065] pl-8">Logs your final dose in the Freedom Timer and uses the 4-7-8 Breath tool to ride out passing cravings.</p>
+              </div>
+
+              <div className="p-3.5 bg-[#F9F8F6] rounded-2xl border border-[#E2E8E4] space-y-1">
+                <div className="flex items-center space-x-2 font-bold text-[#2C3E35]">
+                  <span className="w-6 h-6 rounded-full bg-[#4A7C59] text-white flex items-center justify-center text-[11px]">4</span>
+                  <span>Private & Judgment-Free</span>
+                </div>
+                <p className="text-[#5C7065] pl-8">Chats stay locally on your device while anonymized prompts help improve de-addiction support.</p>
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-[#E8F0EC] flex items-center justify-end shrink-0">
+              <button
+                onClick={() => setShowHowItWorksModal(false)}
+                className="px-5 py-2.5 bg-[#4A7C59] hover:bg-[#3d6849] text-white rounded-xl text-xs font-semibold transition-all shadow-sm"
+              >
+                Got It, Let&apos;s Begin
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* RESEARCH QUERIES VIEWER MODAL */}
       {showResearchModal && (
