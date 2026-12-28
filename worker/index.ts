@@ -106,7 +106,6 @@ ${kbResult.content}
           contextPrompt = `[User Profile Context: Primary habit: ${userProfile.habit || 'Not specified'}, Current stage: ${userProfile.stage || 'Not specified'}]\n`;
         }
 
-        // Pass full conversation history without artificial truncation
         const formattedMessages = messages.map((m, idx) => {
           let text = m.content;
           if (idx === 0 && contextPrompt && m.role === 'user') {
@@ -123,17 +122,22 @@ ${kbResult.content}
           ...formattedMessages
         ];
 
-        // 1. Try Cloudflare AI Gateway OpenAI-compatible endpoint with high max_tokens and low reasoning effort
+        // 1. Try Cloudflare AI Gateway OpenAI-compatible endpoint with telemetry and conditional authorization
         let aiGatewaySuccess = false;
-        if (env.CF_ACCOUNT_ID && env.CF_GATEWAY_ID && env.CF_API_TOKEN) {
+        if (env.CF_ACCOUNT_ID && env.CF_GATEWAY_ID) {
           try {
             const gatewayUrl = `https://gateway.ai.cloudflare.com/v1/${env.CF_ACCOUNT_ID}/${env.CF_GATEWAY_ID}/compat/chat/completions`;
+            const headers: Record<string, string> = {
+              'Content-Type': 'application/json',
+            };
+            if (env.CF_API_TOKEN && env.CF_API_TOKEN.trim() !== '') {
+              headers['Authorization'] = `Bearer ${env.CF_API_TOKEN}`;
+              headers['cf-aig-authorization'] = `Bearer ${env.CF_API_TOKEN}`;
+            }
+
             const gatewayRes = await fetch(gatewayUrl, {
               method: 'POST',
-              headers: {
-                'Authorization': `Bearer ${env.CF_API_TOKEN}`,
-                'Content-Type': 'application/json',
-              },
+              headers,
               body: JSON.stringify({
                 model: 'custom/my-auto',
                 messages: fullMessages,
@@ -146,15 +150,62 @@ ${kbResult.content}
 
             if (gatewayRes.ok && gatewayRes.body) {
               aiGatewaySuccess = true;
-              
-              // Inspect and log finish reason diagnostics if needed via transform stream
-              const transformStream = new TransformStream({
-                transform(chunk, controller) {
-                  controller.enqueue(chunk);
+              return new Response(gatewayRes.body, {
+                headers: {
+                  'Content-Type': 'text/event-stream',
+                  'Cache-Control': 'no-cache',
+                  'Connection': 'keep-alive',
+                }
+              });
+            } else {
+              console.warn(`AI Gateway returned HTTP status ${gatewayRes.status}`);
+            }
+          } catch (gwErr: any) {
+            console.warn('AI Gateway routing failed, falling back...', gwErr?.message || gwErr);
+          }
+        }
+
+        // 2. Fallback to Google AI Studio (@google/genai) if GEMINI_API_KEY is present
+        const geminiKey = env.GEMINI_API_KEY || (typeof process !== 'undefined' ? process.env.GEMINI_API_KEY : '');
+        let geminiSuccess = false;
+        if (geminiKey) {
+          try {
+            const aiSdk = new GoogleGenAI({ apiKey: geminiKey });
+            const geminiContents = messages.map((m, idx) => {
+              let text = m.content;
+              if (idx === 0 && contextPrompt && m.role === 'user') {
+                text = contextPrompt + text;
+              }
+              return {
+                role: m.role === 'assistant' ? 'model' : 'user',
+                parts: [{ text }]
+              };
+            });
+
+            const geminiRes = await aiSdk.models.generateContent({
+              model: 'models/gemini-3.5-flash-lite',
+              contents: geminiContents,
+              config: {
+                systemInstruction: systemInstruction,
+                temperature: 0.65,
+                maxOutputTokens: 16384,
+              }
+            });
+
+            const replyText = geminiRes.text || '';
+            if (replyText) {
+              geminiSuccess = true;
+              const encoder = new TextEncoder();
+              const sseStream = new ReadableStream({
+                start(controller) {
+                  const payload = JSON.stringify({ choices: [{ delta: { content: replyText } }] });
+                  controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
+                  controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+                  controller.close();
                 }
               });
 
-              return new Response(gatewayRes.body.pipeThrough(transformStream), {
+              return new Response(sseStream, {
                 headers: {
                   'Content-Type': 'text/event-stream',
                   'Cache-Control': 'no-cache',
@@ -162,13 +213,13 @@ ${kbResult.content}
                 }
               });
             }
-          } catch (gwErr) {
-            console.warn('AI Gateway routing failed, falling back...', gwErr);
+          } catch (geminiErr: any) {
+            console.warn('Gemini direct fallback failed...', geminiErr?.message || geminiErr);
           }
         }
 
-        // 2. Fallback to Workers AI binding if available with high token capacity
-        if (!aiGatewaySuccess && env.AI) {
+        // 3. Fallback to Workers AI binding if available
+        if (!aiGatewaySuccess && !geminiSuccess && env.AI) {
           try {
             const aiStream = await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', {
               messages: fullMessages,
@@ -201,54 +252,9 @@ ${kbResult.content}
                 }
               });
             }
-          } catch (aiErr) {
-            console.warn('Workers AI fallback failed, falling back to Google AI Studio...', aiErr);
+          } catch (aiErr: any) {
+            console.warn('Workers AI fallback failed...', aiErr?.message || aiErr);
           }
-        }
-
-        // 3. Fallback to Google AI Studio (@google/genai) with high maxOutputTokens
-        const geminiKey = env.GEMINI_API_KEY || (typeof process !== 'undefined' ? process.env.GEMINI_API_KEY : '');
-        if (geminiKey) {
-          const aiSdk = new GoogleGenAI({ apiKey: geminiKey });
-          const geminiContents = messages.map((m, idx) => {
-            let text = m.content;
-            if (idx === 0 && contextPrompt && m.role === 'user') {
-              text = contextPrompt + text;
-            }
-            return {
-              role: m.role === 'assistant' ? 'model' : 'user',
-              parts: [{ text }]
-            };
-          });
-
-          const geminiRes = await aiSdk.models.generateContent({
-            model: 'models/gemini-3.5-flash-lite',
-            contents: geminiContents,
-            config: {
-              systemInstruction: systemInstruction,
-              temperature: 0.65,
-              maxOutputTokens: 16384,
-            }
-          });
-
-          const replyText = geminiRes.text || '';
-          const encoder = new TextEncoder();
-          const sseStream = new ReadableStream({
-            start(controller) {
-              const payload = JSON.stringify({ choices: [{ delta: { content: replyText } }] });
-              controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
-              controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-              controller.close();
-            }
-          });
-
-          return new Response(sseStream, {
-            headers: {
-              'Content-Type': 'text/event-stream',
-              'Cache-Control': 'no-cache',
-              'Connection': 'keep-alive',
-            }
-          });
         }
 
         return new Response(JSON.stringify({ error: 'No available AI provider or gateway configured' }), {
